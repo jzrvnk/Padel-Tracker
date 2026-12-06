@@ -1,4 +1,11 @@
 vrijdagpadel.duckdns.org {
 	encode zstd gzip
-	reverse_proxy padel-web:80
+	handle /api/* {
+		reverse_proxy padel-api:3000 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	handle {
+		redir https://jzrvnk.github.io/Padel-Tracker/ 302
+	}
 }

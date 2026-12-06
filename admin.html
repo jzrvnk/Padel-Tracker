@@ -597,10 +597,18 @@
     </div>
   </div>
 
+  <script src="./api-config.js"></script>
   <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
   
   <script>
-    const api = (path, options = {}) => fetch(`/api${path}`, { credentials: 'same-origin', ...options });
+    const API_BASE = String(window.PADEL_API_BASE || '/api').replace(/\/$/, '');
+    const API_TOKEN_KEY = 'padel-api-token';
+    const api = (path, options = {}) => {
+      const headers = new Headers(options.headers || {});
+      const token = sessionStorage.getItem(API_TOKEN_KEY);
+      if (token) headers.set('Authorization', `Bearer ${token}`);
+      return fetch(`${API_BASE}${path}`, { ...options, headers });
+    };
 
     const { createApp } = Vue;
     
@@ -866,6 +874,7 @@
           try {
             const response = await api('/session');
             const session = await response.json();
+            if (!session.username) sessionStorage.removeItem(API_TOKEN_KEY);
             this.currentUser = session.username || '';
             this.isLoggedIn = Boolean(session.username);
             this.isAdmin = Boolean(session.isAdmin);
@@ -985,6 +994,8 @@
             const response = await api('/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password: this.loginData.password }) });
             if (!response.ok) throw new Error('invalid_credentials');
             const session = await response.json();
+            if (!session.token) throw new Error('missing_session_token');
+            sessionStorage.setItem(API_TOKEN_KEY, session.token);
             this.showLoginAlways = false;
             this.isLoggedIn = true;
             this.isAdmin = Boolean(session.isAdmin);
@@ -1002,6 +1013,7 @@
           try {
             await api('/logout', { method: 'POST' });
           } finally {
+            sessionStorage.removeItem(API_TOKEN_KEY);
             window.location.replace('./index.html');
           }
         },

@@ -13,6 +13,8 @@ db.exec('PRAGMA journal_mode = WAL');
 storage.initialize(db);
 const sessions = new Map();
 const loginAttempts = new Map();
+const allowedOrigins = new Set((process.env.CORS_ORIGINS || 'https://jzrvnk.github.io,https://vrijdagpadel.duckdns.org,http://localhost:8081,http://127.0.0.1:8081')
+  .split(',').map(origin => origin.trim()).filter(Boolean));
 
 function send(res, status, body, headers = {}) {
   const payload = body === undefined ? '' : JSON.stringify(body);
@@ -52,9 +54,6 @@ function passwordMatches(password, encoded) {
 function makePasswordHash(password) {
   const salt = crypto.randomBytes(16).toString('hex');
   return `scrypt$${salt}$${crypto.scryptSync(password, salt, 64).toString('hex')}`;
-}
-function parseCookies(header = '') {
-  return Object.fromEntries(header.split(';').map(part => part.trim().split(/=(.*)/s).slice(0, 2)).filter(([key, value]) => key && value));
 }
 async function readJson(req) {
   let text = '';
@@ -153,10 +152,17 @@ function isAdmin(username) {
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://localhost');
-  const cookies = parseCookies(req.headers.cookie);
-  const cookieName = process.env.COOKIE_SECURE === 'true' ? '__Host-padel_sid' : 'padel_sid';
-  const cookie = cookies[cookieName];
-  const session = activeSession(cookie);
+  const origin = req.headers.origin;
+  if (origin) {
+    if (!allowedOrigins.has(origin)) return send(res, 403, { error: 'origin_not_allowed' });
+    res.setHeader('Access-Control-Allow-Origin', origin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET, POST, PUT, OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  }
+  if (req.method === 'OPTIONS') return res.writeHead(204).end();
+  const sessionToken = /^Bearer\s+(.+)$/i.exec(req.headers.authorization || '')?.[1];
+  const session = activeSession(sessionToken);
   try {
     if (req.method === 'GET' && url.pathname === '/api/health') return send(res, 200, { ok: true });
     if (req.method === 'GET' && url.pathname === '/api/public-data') return send(res, 200, publicData(getData()));
@@ -184,17 +190,11 @@ const server = http.createServer(async (req, res) => {
       const id = crypto.randomBytes(32).toString('hex');
       const expiresAt = Date.now() + sessionLifetimeMs;
       sessions.set(id, { username, expiresAt });
-      const secure = process.env.COOKIE_SECURE === 'true';
-      const cookieName = secure ? '__Host-padel_sid' : 'padel_sid';
-      const secureAttr = secure ? '; Secure' : '';
-      return send(res, 200, { username, isAdmin: Boolean(account.is_admin) }, { 'Set-Cookie': `${cookieName}=${id}; HttpOnly; SameSite=Lax; Path=/; Max-Age=604800${secureAttr}` });
+      return send(res, 200, { username, isAdmin: Boolean(account.is_admin), token: id });
     }
     if (req.method === 'POST' && url.pathname === '/api/logout') {
-      if (cookie) sessions.delete(cookie);
-      const secure = process.env.COOKIE_SECURE === 'true';
-      const cookieName = secure ? '__Host-padel_sid' : 'padel_sid';
-      const secureAttr = secure ? '; Secure' : '';
-      return send(res, 204, undefined, { 'Set-Cookie': `${cookieName}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0${secureAttr}` });
+      if (sessionToken) sessions.delete(sessionToken);
+      return send(res, 204);
     }
     if (req.method === 'PUT' && url.pathname === '/api/data') {
       if (!session) return send(res, 401, { error: 'login_required' });

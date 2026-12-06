@@ -77,8 +77,9 @@
     <button id="installApp" class="install-app" type="button">Installeer de Padel-app</button>
   </main>
   <footer>Tik op ‘Vernieuwen’ om de laatste wijzigingen op te halen.</footer>
+  <script src="./api-config.js"></script>
   <script>
-    const API_BASE = '/api';
+    const API_BASE = String(window.PADEL_API_BASE || '/api').replace(/\/$/, '');
     const pushButton = document.getElementById('pushToggle');
     const pushStatus = document.getElementById('pushStatus');
     const statusElement = document.getElementById('status');
