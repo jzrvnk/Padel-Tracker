@@ -16,6 +16,7 @@
     h1 { margin: 0 0 6px; font-size: clamp(1.5rem, 5vw, 2rem); }
     header p { margin: 0; opacity: .9; }
     .push-toggle { margin-top: 14px; padding: 9px 13px; color: #176b43; background: white; border: 0; border-radius: 8px; font: inherit; font-weight: 650; cursor: pointer; }
+    nav .admin-link { display: inline-block; padding: 10px 16px; color: #176b43; background: white; border: 1px solid #bdd3c3; border-radius: 8px; font: inherit; cursor: pointer; white-space: nowrap; text-decoration: none; }
     .push-toggle:disabled { opacity: .72; cursor: default; }
     #pushStatus { min-height: 1.2em; margin-top: 7px; font-size: .88rem; }
     main { padding: 20px 14px 48px; }
@@ -68,6 +69,7 @@
       <button type="button" class="active" data-view="reservations">Planning</button>
       <button type="button" data-view="stats">Statistieken</button>
       <button type="button" data-view="players">Spelers</button>
+      <a class="admin-link" href="./admin.html">Beheerder</a>
     </nav>
     <div id="status" role="status">Gegevens laden…</div>
     <section id="content" aria-live="polite"></section>
@@ -75,29 +77,10 @@
     <button id="installApp" class="install-app" type="button">Installeer de Padel-app</button>
   </main>
   <footer>Tik op ‘Vernieuwen’ om de laatste wijzigingen op te halen.</footer>
-  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-messaging-compat.js"></script>
   <script>
-    const firebaseConfig = {
-      apiKey: "AIzaSyAcSZ1Y_YrNl0zQ_IFvfYDksC9gEO_3rnE",
-      authDomain: "padel-club-vrijdag-btpc.firebaseapp.com",
-      databaseURL: "https://padel-club-vrijdag-btpc-default-rtdb.europe-west1.firebasedatabase.app",
-      projectId: "padel-club-vrijdag-btpc",
-      storageBucket: "padel-club-vrijdag-btpc.firebasestorage.app",
-      messagingSenderId: "698934728052",
-      appId: "1:698934728052:web:de92050172426854bcc821"
-    };
-
-    firebase.initializeApp(firebaseConfig);
-    const database = firebase.database();
+    const API_BASE = '/api';
     const pushButton = document.getElementById('pushToggle');
     const pushStatus = document.getElementById('pushStatus');
-    const pushSubscriptionKey = 'padel-push-subscription-id';
-    // Vul dit met de openbare Web Push-sleutel uit Firebase Console > Projectinstellingen > Cloud Messaging.
-    const firebaseVapidKey = 'BLHqINvAutdGSpNqxhDgoTcQwX8ORpPhlsauYWbtQD1xnSx2EAqQGNVs6WBEGyqAobhXhVq9JN3Ddz-OHw1w2IA';
-    let messaging = null;
-    let serviceWorkerRegistration = null;
     const statusElement = document.getElementById('status');
     const contentElement = document.getElementById('content');
     let currentData = null;
@@ -237,12 +220,10 @@
         const winRate = played ? (statNumber(stats.matchesWon) / played * 100).toFixed(0) : '0';
         const name = escapeHtml(player.name || 'Speler');
         const username = escapeHtml(player.username || 'Geen gebruikersnaam');
-        const email = escapeHtml(maskEmail(player.email));
-        const phone = escapeHtml(maskPhone(player.phone));
         const availability = player.available == null
           ? 'Beschikbaarheid niet opgegeven'
           : player.available ? 'Beschikbaar voor vervanging' : 'Niet beschikbaar voor vervanging';
-        return `<article class="player-card" tabindex="0" role="button" aria-expanded="false" aria-label="Details van ${name}"><div class="player-main"><span class="player-name">${name}</span><span class="player-detail">${winRate}% winst · ${played} matchen</span></div><div class="player-popover" role="tooltip"><strong>${name}${player.isAdmin ? ' · Beheerder' : ''}</strong><span>Gebruikersnaam: ${username}</span><span>E-mail: ${email}</span><span>Telefoon: ${phone}</span><span>${escapeHtml(availability)}</span><span>Matchen: ${played}</span><span>Gewonnen / verloren: ${statNumber(stats.matchesWon)} / ${statNumber(stats.matchesLost)}</span><span>Sets gewonnen / verloren: ${statNumber(stats.setsWon)} / ${statNumber(stats.setsLost)}</span><span>Winpercentage: ${winRate}%</span></div></article>`;
+        return `<article class="player-card" tabindex="0" role="button" aria-expanded="false" aria-label="Details van ${name}"><div class="player-main"><span class="player-name">${name}</span><span class="player-detail">${winRate}% winst · ${played} matchen</span></div><div class="player-popover" role="tooltip"><strong>${name}</strong><span>${escapeHtml(availability)}</span><span>Matchen: ${played}</span><span>Gewonnen / verloren: ${statNumber(stats.matchesWon)} / ${statNumber(stats.matchesLost)}</span><span>Sets gewonnen / verloren: ${statNumber(stats.setsWon)} / ${statNumber(stats.setsLost)}</span><span>Winpercentage: ${winRate}%</span></div></article>`;
       }).join('')}</div>`;
     }
 
@@ -255,9 +236,9 @@
 
     function loadSchedule() {
       statusElement.textContent = 'Planning laden…';
-      database.ref('padel-data').once('value')
-        .then(snapshot => {
-          const data = snapshot.val();
+      fetch(`${API_BASE}/public-data`)
+        .then(response => { if (!response.ok) throw new Error(`API ${response.status}`); return response.json(); })
+        .then(data => {
           if (!data) {
             contentElement.replaceChildren();
             statusElement.textContent = 'Er is nog geen planning beschikbaar.';
@@ -269,9 +250,7 @@
         .catch(error => {
           console.error('Planning laden mislukt:', error);
           contentElement.replaceChildren();
-          statusElement.textContent = error.code === 'PERMISSION_DENIED'
-            ? 'Firebase blokkeert de gegevens. Geef padel-data openbare leesrechten in de Firebase Realtime Database Rules.'
-            : `De planning kon niet worden geladen (${error.code || 'verbindingsfout'}). Controleer de internetverbinding en Firebase Realtime Database Rules.`;
+          statusElement.textContent = `De planning kon niet worden geladen (${error.message || 'verbindingsfout'}). Controleer of de API actief is.`;
         });
     }
 
@@ -279,83 +258,14 @@
       pushStatus.textContent = message;
     }
 
-    function getMessagingClient() {
-      if (!messaging) {
-        messaging = firebase.messaging();
-        messaging.onMessage(payload => {
-          const data = payload.data || {};
-          if (Notification.permission === 'granted') {
-            new Notification(data.title || 'Padelplanning', {
-              body: data.body || 'De planning is aangepast.',
-              icon: './icon-192.png'
-            });
-          }
-        });
-      }
-      return messaging;
-    }
-
     async function updatePushButton() {
-      if (!('Notification' in window) || !('serviceWorker' in navigator)
-          || !firebase.messaging || !(await firebase.messaging.isSupported())) {
-        pushButton.textContent = 'Meldingen niet ondersteund';
-        pushButton.disabled = true;
-        setPushMessage('Gebruik een recente versie van Chrome op Android om pushmeldingen te ontvangen.');
-        return;
-      }
-      if (firebaseVapidKey.startsWith('VUL_HIER')) {
-        pushButton.textContent = 'Pushmeldingen nog instellen';
-        pushButton.disabled = true;
-        setPushMessage('De beheerder moet eerst de Web Push-sleutel van Firebase invullen.');
-        return;
-      }
-      if (Notification.permission === 'denied') {
-        pushButton.textContent = 'Meldingen geblokkeerd';
-        pushButton.disabled = true;
-        setPushMessage('Je kunt meldingen weer toestaan via de site-instellingen van je browser.');
-        return;
-      }
-      const isEnabled = Notification.permission === 'granted' && Boolean(localStorage.getItem(pushSubscriptionKey));
-      if (isEnabled) getMessagingClient();
-      pushButton.textContent = isEnabled ? 'Meldingen uitschakelen' : 'Meldingen inschakelen';
-      pushButton.disabled = false;
+      pushButton.textContent = 'Pushmeldingen nog niet beschikbaar';
+      pushButton.disabled = true;
+      setPushMessage('Pushmeldingen zijn nog niet beschikbaar.');
     }
 
     async function togglePushNotifications() {
-      pushButton.disabled = true;
-      try {
-        if (Notification.permission === 'granted' && localStorage.getItem(pushSubscriptionKey)) {
-          const subscriptionId = localStorage.getItem(pushSubscriptionKey);
-          await database.ref(`padel-push-subscriptions/${subscriptionId}`).remove();
-          await getMessagingClient().deleteToken();
-          localStorage.removeItem(pushSubscriptionKey);
-          setPushMessage('Pushmeldingen zijn uitgeschakeld op dit toestel.');
-          return;
-        }
-        if (!firebaseVapidKey || firebaseVapidKey.startsWith('VUL_HIER')) {
-          setPushMessage('Pushmeldingen zijn nog niet geconfigureerd. De beheerder moet eerst de Firebase Web Push-sleutel instellen.');
-          return;
-        }
-        const permission = await Notification.requestPermission();
-        if (permission !== 'granted') {
-          setPushMessage('Je hebt geen toestemming gegeven voor pushmeldingen.');
-          return;
-        }
-        const messagingClient = getMessagingClient();
-        serviceWorkerRegistration = serviceWorkerRegistration || await navigator.serviceWorker.ready;
-        const token = await messagingClient.getToken({ vapidKey: firebaseVapidKey, serviceWorkerRegistration });
-        if (!token) throw new Error('Firebase gaf geen pushregistratie terug.');
-        const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(token));
-        const subscriptionId = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
-        await database.ref(`padel-push-subscriptions/${subscriptionId}`).set({ token, updatedAt: Date.now() });
-        localStorage.setItem(pushSubscriptionKey, subscriptionId);
-        setPushMessage('Pushmeldingen zijn ingeschakeld op dit toestel.');
-      } catch (error) {
-        console.error('Pushinstelling wijzigen mislukt:', error);
-        setPushMessage(`Pushmeldingen konden niet worden gewijzigd (${error.code || error.message || 'fout'}).`);
-      } finally {
-        await updatePushButton();
-      }
+      await updatePushButton();
     }
 
     document.querySelectorAll('[data-view]').forEach(button => {

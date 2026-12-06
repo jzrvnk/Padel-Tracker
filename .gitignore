@@ -1,3 +1,8 @@
 node_modules/
 functions/node_modules/
 .firebase/
+/.env
+/data/
+/api/data/
+/api/node_modules/
+*.sqlite*

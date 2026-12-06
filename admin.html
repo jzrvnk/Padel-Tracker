@@ -597,28 +597,10 @@
     </div>
   </div>
 
-  <!-- Firebase SDK -->
-  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
-  <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
   <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
   
   <script>
-    // Firebase Configuration
-  const firebaseConfig = {
-    apiKey: "AIzaSyAcSZ1Y_YrNl0zQ_IFvfYDksC9gEO_3rnE",
-    authDomain: "padel-club-vrijdag-btpc.firebaseapp.com",
-    databaseURL: "https://padel-club-vrijdag-btpc-default-rtdb.europe-west1.firebasedatabase.app",
-    projectId: "padel-club-vrijdag-btpc",
-    storageBucket: "padel-club-vrijdag-btpc.firebasestorage.app",
-    messagingSenderId: "698934728052",
-    appId: "1:698934728052:web:de92050172426854bcc821"
-    };
-
-    // Initialize Firebase
-    firebase.initializeApp(firebaseConfig);
-    const auth = firebase.auth();
-    const database = firebase.database();
+    const api = (path, options = {}) => fetch(`/api${path}`, { credentials: 'same-origin', ...options });
 
     const { createApp } = Vue;
     
@@ -627,6 +609,7 @@
         return {
           loading: true,
           isLoggedIn: false,
+          isAdmin: false,
           currentUser: '',
           loginError: '',
           activeTab: 'schedule',
@@ -757,21 +740,12 @@
       },
       
       async mounted() {
-        // Wis oude localStorage data met wachtwoorden
-        const saved = localStorage.getItem('padel-data');
-        if (saved) {
-          try {
-            const data = JSON.parse(saved);
-            if (data.users) {
-              // Oude versie met wachtwoorden - wissen
-              localStorage.removeItem('padel-data');
-            }
-          } catch (e) {}
-        }
+        // Verwijder lokale kopieën van profiel- en contactgegevens.
+        localStorage.removeItem('padel-data');
         
         this.generateFridays();
         await this.initializeAuth();
-        await this.initializeFirebase();
+        await this.initializeApi();
         this.setupPWA();
         this.checkNotificationPermission();
         this.loading = false;
@@ -841,7 +815,7 @@
               typeof blocked === 'boolean' ? blocked : blocked?.blocked
             ).map(([date, blocked]) => [date, typeof blocked === 'boolean' ? { blocked: true, reason: '' } : blocked])
           );
-          await this.saveToFirebase();
+          await this.saveToApi();
           this.hasUnsavedBlockedChanges = false;
           this.showToast('Geblokkeerde speeldagen opgeslagen', 'success');
         },
@@ -889,72 +863,38 @@
         },
         
         async initializeAuth() {
-          auth.onAuthStateChanged(async (user) => {
-            if (user) {
-              this.isLoggedIn = true;
-              // Zoek username op basis van email
-              const username = Object.keys(this.userEmailMap).find(key => this.userEmailMap[key] === user.email);
-              this.currentUser = username || user.email.split('@')[0];
-              console.log('🔍 DEBUG - Current user:', this.currentUser);
-              console.log('🔍 DEBUG - Admins list:', this.admins);
-              console.log('🔍 DEBUG - Is admin?', this.admins.includes(this.currentUser));
-            } else {
-              this.isLoggedIn = false;
-              this.currentUser = '';
-            }
-          });
+          try {
+            const response = await api('/session');
+            const session = await response.json();
+            this.currentUser = session.username || '';
+            this.isLoggedIn = Boolean(session.username);
+            this.isAdmin = Boolean(session.isAdmin);
+            if (this.isLoggedIn) this.showLoginAlways = false;
+          } catch (error) { console.error('Sessie laden mislukt:', error); }
         },
         
-        async initializeFirebase() {
+        async initializeApi() {
+          if (!this.isLoggedIn) return;
           try {
-            // Set timeout for Firebase connection
-            const timeoutPromise = new Promise((_, reject) => {
-              setTimeout(() => reject(new Error('Firebase timeout')), 10000);
-            });
-            
-            const dataPromise = new Promise((resolve) => {
-              database.ref('padel-data').once('value', (snapshot) => {
-                const data = snapshot.val();
-                if (data) {
-                  if (data.players) this.players = data.players;
-                  if (data.reservations) this.reservations = data.reservations;
-                  this.blockedDates = data.blockedDates || {};
-                  if (data.userEmailMap) this.userEmailMap = data.userEmailMap;
-                  if (data.scores) this.scores = data.scores;
-                  if (data.logs) this.logs = data.logs;
-                  if (data.admins && data.admins.length > 0) {
-                    this.admins = data.admins;
-                    if (!this.admins.includes('jzrvnk')) this.admins.push('jzrvnk');
-                    if (!this.admins.includes('frans')) this.admins.push('frans');
-                  }
-                }
-                resolve();
-              });
-            });
-            
-            await Promise.race([dataPromise, timeoutPromise]);
-            
-            // Setup real-time listener after initial load
-            database.ref('padel-data').on('value', (snapshot) => {
-              const data = snapshot.val();
-              if (data) {
-                if (data.players) this.players = data.players;
-                if (data.reservations) this.reservations = data.reservations;
-                this.blockedDates = data.blockedDates || {};
-                if (data.userEmailMap) this.userEmailMap = data.userEmailMap;
-                if (data.scores) this.scores = data.scores;
-                if (data.logs) this.logs = data.logs;
-                if (data.admins) this.admins = data.admins;
-              }
-            });
-            
+            const response = await api(this.isAdmin ? '/data' : '/member-data');
+            if (!response.ok) throw new Error(`API ${response.status}`);
+            const data = await response.json();
+            if (data) {
+              this.players = data.players || [];
+              this.reservations = data.reservations || {};
+              this.blockedDates = data.blockedDates || {};
+              this.userEmailMap = data.userEmailMap || {};
+              this.scores = data.scores || {};
+              this.logs = data.logs || [];
+              this.admins = this.isAdmin ? (data.admins || []) : [];
+            }
           } catch (error) {
-            console.error('Firebase initialization error:', error);
-            this.loadLocalData();
+            console.error('API initialiseren mislukt:', error);
+            this.showToast('Gegevens laden mislukt. Controleer de verbinding en probeer opnieuw.', 'error');
           }
         },
 
-        async saveToFirebase() {
+        async saveToApi() {
           try {
             const data = {
               players: this.players,
@@ -967,11 +907,11 @@
               lastUpdated: new Date().toISOString(),
               version: '3.2'
             };
-            await database.ref('padel-data').set(data);
+            const response = await api('/data', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+            if (!response.ok) throw new Error(response.status === 401 ? 'Log opnieuw in om wijzigingen op te slaan.' : `API ${response.status}`);
           } catch (error) {
-            console.error('Firebase save error:', error);
-            // Fallback to localStorage
-            this.saveLocalData();
+            console.error('Opslaan mislukt:', error);
+            this.showToast(error.message || 'Opslaan mislukt. Controleer de verbinding.', 'error');
           }
         },
 
@@ -1042,78 +982,15 @@
           const username = this.loginData.username.toLowerCase();
           
           try {
-            // Wait for Firebase data to load
-            await new Promise(resolve => {
-              database.ref('padel-data').once('value', (snapshot) => {
-                const data = snapshot.val();
-                if (data) {
-                  if (data.players) this.players = data.players;
-                  if (data.admins) this.admins = data.admins;
-                  if (data.userEmailMap) this.userEmailMap = data.userEmailMap;
-                }
-                if (!this.admins.some(admin => String(admin).toLowerCase() === 'frans')) this.admins.push('frans');
-                if (!this.admins.some(admin => String(admin).toLowerCase() === 'jzrvnk')) this.admins.push('jzrvnk');
-                if (!this.admins.some(admin => String(admin).toLowerCase() === 'admin')) this.admins.push('admin');
-                resolve();
-              });
-            });
-            
-            console.log('Login attempt - username:', username);
-            
-            // Check if user is in database (player)
-            const player = this.players.find(p => p.username === username);
-            const isAdminAccount = this.admins.some(admin => String(admin).toLowerCase() === username);
-            if (player && player.password && !isAdminAccount) {
-              console.log('Found player in database');
-              if (player.password === this.loginData.password) {
-                this.isLoggedIn = true;
-                this.currentUser = username;
-                this.showLoginAlways = false;
-                console.log('Database login successful');
-                return;
-              } else {
-                this.loginError = 'Onjuiste gebruikersnaam of wachtwoord';
-                return;
-              }
-            }
-
-            if (!isAdminAccount) {
-              this.loginError = 'Geen beheerderaccount gevonden';
-              return;
-            }
-            
-            console.log('Trying Firebase Auth login');
-            // Firebase Auth login for admin
-            let email = this.userEmailMap[username] || player?.email;
-            let loginSuccess = false;
-            
-            if (email) {
-              try {
-                await auth.signInWithEmailAndPassword(email, this.loginData.password);
-                loginSuccess = true;
-              } catch (e) {
-                console.log('Login failed with mapped email:', e.code);
-              }
-            }
-            
-            if (!loginSuccess && (username === 'frans' || username === 'jzrvnk' || username === 'admin')) {
-              email = 'frans.vanstraeten@telenet.be';
-              try {
-                await auth.signInWithEmailAndPassword(email, this.loginData.password);
-                loginSuccess = true;
-              } catch (e) {
-                console.log('Login failed with telenet email:', e.code);
-              }
-            }
-            
-            if (!loginSuccess) {
-              throw new Error('auth/invalid-login-credentials');
-            }
-            
+            const response = await api('/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username, password: this.loginData.password }) });
+            if (!response.ok) throw new Error('invalid_credentials');
+            const session = await response.json();
             this.showLoginAlways = false;
-            this.userEmailMap[username] = email;
-            await this.saveToFirebase();
-            console.log('Firebase Auth login successful');
+            this.isLoggedIn = true;
+            this.isAdmin = Boolean(session.isAdmin);
+            this.currentUser = username;
+            this.loginData.password = '';
+            await this.initializeApi();
             
           } catch (error) {
             console.error('Login error:', error);
@@ -1122,13 +999,11 @@
         },
         
         async logout() {
-          await auth.signOut();
-          this.loginData = { username: '', password: '' };
-          this.activeTab = 'schedule';
-          this.hasUnsavedChanges = false;
-          this.pendingReservations = {};
-          // Reset profiel data
-          this.editProfile = { name: '', email: '', phone: '', notifications: false, available: true };
+          try {
+            await api('/logout', { method: 'POST' });
+          } finally {
+            window.location.replace('./index.html');
+          }
         },
         
         async updateProfile() {
@@ -1162,7 +1037,7 @@
               };
               
               console.log('Updated player:', this.players[playerIndex]);
-              await this.saveToFirebase();
+              await this.saveToApi();
               this.showToast('Profiel opgeslagen!');
             } else {
               this.showToast('Speler niet gevonden in lijst!', 'error');
@@ -1188,7 +1063,7 @@
                 available: this.editProfile.available
               };
               
-              await this.saveToFirebase();
+              await this.saveToApi();
               this.showToast('Beschikbaarheid opgeslagen!');
             } else {
               this.showToast('Speler niet gevonden!', 'error');
@@ -1225,7 +1100,7 @@
             available: true
           });
           
-          await this.saveToFirebase();
+          await this.saveToApi();
           
           const savedPassword = this.newPlayer.password.trim();
           this.newPlayer = { name: '', email: '', phone: '', username: '', password: '', available: true };
@@ -1286,7 +1161,7 @@
                 this.userEmailMap[this.newPlayer.username.trim()] = oldEmail;
               }
               
-              await this.saveToFirebase();
+              await this.saveToApi();
               this.showToast('Speler succesvol bijgewerkt!');
               this.cancelEdit();
             }
@@ -1320,7 +1195,7 @@
               }
             }
             
-            await this.saveToFirebase();
+            await this.saveToApi();
             this.showToast('Speler verwijderd!');
           }
         },
@@ -1480,7 +1355,7 @@
           
           this.pendingReservations = {};
           this.hasUnsavedChanges = false;
-          await this.saveToFirebase();
+          await this.saveToApi();
           this.showToast('Reserveringen opgeslagen!');
         },
         
@@ -1492,7 +1367,7 @@
         async makeAdmin() {
           if (!this.admins.includes(this.currentUser)) {
             this.admins.push(this.currentUser);
-            await this.saveToFirebase();
+            await this.saveToApi();
             this.showToast('Je bent nu admin!');
           }
         },
@@ -1659,7 +1534,7 @@
             }
           });
           
-          await this.saveToFirebase();
+          await this.saveToApi();
           this.showToast('Score opgeslagen!');
           this.editingScore = null;
         },
@@ -1694,7 +1569,7 @@
           // Verwijder alle scores
           this.scores = {};
           
-          await this.saveToFirebase();
+          await this.saveToApi();
           this.showToast('Alle statistieken zijn gereset!');
         }
       }

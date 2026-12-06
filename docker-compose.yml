@@ -1,0 +1,42 @@
+services:
+  padel-api:
+    image: padel-tracker-api
+    container_name: padel-api
+    build: ./api
+    restart: unless-stopped
+    environment:
+      PORT: 3000
+      SQLITE_PATH: /data/padel.sqlite
+      COOKIE_SECURE: "true"
+    volumes:
+      - ./data:/data
+    networks: [padel]
+  padel-web:
+    image: padel-tracker-web
+    container_name: padel-tracker
+    build:
+      context: .
+      dockerfile: web.Dockerfile
+    restart: unless-stopped
+    ports: ["8081:80"]
+    depends_on: [padel-api]
+    networks: [padel]
+  padel-caddy:
+    image: caddy:2
+    container_name: padel-caddy
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on: [padel-web]
+    networks: [padel]
+networks:
+  padel:
+volumes:
+  caddy_data:
+  caddy_config:
